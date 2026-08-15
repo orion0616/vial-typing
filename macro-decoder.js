@@ -264,6 +264,57 @@
   }
 
   /**
+   * 指定レイヤーへ切り替えるレイヤーアクセスキー(MO/LT/TT/OSL/LM)を、ベースレイヤー
+   * (layers[0])から探す、DOM 非依存の簡易版。index.html 本体側の findLayerKey() は、
+   * これに加えて物理キーの存在チェック(physHas)も行う。この関数はそれを省いた素の
+   * 探索(テスト・参照用)。layer が 0(ベースレイヤー自体)のときはアクセスキー不要
+   * なので常に null を返す。
+   * @param {Array} layers
+   * @param {number} layer
+   * @returns {{r:number, c:number}|null}
+   */
+  var LAYER_ACCESS_TYPES = { mo: true, lt: true, tt: true, osl: true, lm: true };
+  function findLayerAccessKeyPosition(layers, layer) {
+    if (!Array.isArray(layers) || !layer) return null;
+    var base = layers[0];
+    if (!base) return null;
+    for (var r = 0; r < base.length; r++) {
+      var row = base[r];
+      if (!row) continue;
+      for (var c = 0; c < row.length; c++) {
+        var k = row[c];
+        if (k && LAYER_ACCESS_TYPES[k.t] && k.layer === layer) return { r: r, c: c };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * マクロ案内のハイライト対象を、表示中のレイヤー(viewLayer)を踏まえて決定する。
+   * 通常の1文字案内(hl-layer -> hl-target の2段機構)とそろえてある:
+   *   - マクロキーがベースレイヤー(0)以外にあるなら、そこへ切り替えるレイヤー
+   *     アクセスキーの位置を layerHintPos として返す。表示レイヤーに関わらず常に返す
+   *     (アクセスキーはベースレイヤー上の物理キーなので、どのレイヤーを見ていても
+   *     案内として有効なため。findKeyForChar の layerKey が表示レイヤーを問わず
+   *     光るのと同じ扱い)。
+   *   - 表示レイヤーがマクロキーのレイヤーと一致するときだけ、マクロキー自身の位置を
+   *     macroHintPos として返す。一致しない間にマクロキーの物理位置を光らせると、
+   *     その位置には別のキーが乗っていて誤案内になるため null にする。
+   * @param {{index:number, text:string, pos:({layer:number,r:number,c:number}|null)}|null} macroHint resolveMacroHint の戻り値
+   * @param {Array} layers
+   * @param {number} viewLayer
+   * @returns {{layerHintPos:({r:number,c:number}|null), macroHintPos:({r:number,c:number}|null)}}
+   */
+  function resolveMacroHighlight(macroHint, layers, viewLayer) {
+    if (!macroHint || !macroHint.pos) return { layerHintPos: null, macroHintPos: null };
+    var layerHintPos = findLayerAccessKeyPosition(layers, macroHint.pos.layer);
+    var macroHintPos = macroHint.pos.layer === viewLayer
+      ? { r: macroHint.pos.r, c: macroHint.pos.c }
+      : null;
+    return { layerHintPos: layerHintPos, macroHintPos: macroHintPos };
+  }
+
+  /**
    * matchMacroPrefix + findMacroKeyPosition をまとめた、案内フック1回分の結果。
    * マクロ出力への前方一致が無ければ null(pos が見つからない場合も、一致自体は
    * 有効なので null にはしない — pos: null のオブジェクトを返す)。
@@ -307,6 +358,8 @@
     hexToBytes: hexToBytes,
     matchMacroPrefix: matchMacroPrefix,
     findMacroKeyPosition: findMacroKeyPosition,
+    findLayerAccessKeyPosition: findLayerAccessKeyPosition,
+    resolveMacroHighlight: resolveMacroHighlight,
     resolveMacroHint: resolveMacroHint,
     formatMacroSummary: formatMacroSummary
   };

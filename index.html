@@ -1364,7 +1364,13 @@ function setViewLayer(i) {
   document.querySelectorAll("#layertabs button").forEach((b, j) =>
     b.classList.toggle("active", j === i));
   updateLegends();
+  // paintHint() は内部で clearHighlights() してから描くので、hint が無いときも
+  // ここで一度クリアしておかないと前のレイヤーのハイライトが残ったままになる。
   if (engine && engine.hint) paintHint(engine.hint);
+  else clearHighlights();
+  // マクロ案内も表示レイヤーの切り替えに追従させる(通常の文字案内と同じ「入力時は
+  // 自動切替」の対象にする。手動でレイヤータブを押した場合もここを通る)。
+  if (engine) paintMacroHint(engine.macroHint);
 }
 
 function clearHighlights() {
@@ -1415,12 +1421,29 @@ function findMacroKey(index) {
 
 // マクロキーのハイライトを「付け足す」だけの関数（clearHighlights() は呼ばない）。
 // paintHint() / setViewLayer() が通常の文字案内のハイライトを描いた"後"に呼ぶことで、
-// hl-target 等と共存させる。マクロキーが今表示中のレイヤーに無ければ何もしない
-// (別レイヤーにある場合はハイライトできないので、テキスト案内だけで伝える)。
+// hl-target 等と共存させる。通常の文字案内(findKeyForChar -> paintHint)と同じ
+// hl-layer -> hl-target の2段機構に乗せてある:
+//   - マクロキーがベースレイヤー(0)以外にあるなら、そこへ切り替えるレイヤーアクセス
+//     キー(MO/LT/TT/OSL/LM)を hl-layer で光らせる。表示レイヤーに関わらず常に光らせる
+//     (アクセスキーはベースレイヤー上の物理キーなので、どのレイヤーを見ていても
+//     案内として有効。findKeyForChar の layerKey が表示レイヤーを問わず光るのと同じ)。
+//   - 表示レイヤーがマクロキーのレイヤーと一致するときだけ、マクロキー自身を hl-macro
+//     で光らせる(一致しない間にマクロキーの物理位置を光らせると、そこには別のキーが
+//     乗っていて誤案内になるため)。
+// 判断ロジックは macro-decoder.js の resolveMacroHighlight と同じにしてある(node で
+// ユニットテスト済み)。DOM側は物理キーの存在チェック(physHas)込みの findLayerKey() を
+// 使う点だけ純関数版と異なる(findMacroKeyPosition/findMacroKey の使い分けと同じ理由)。
 function paintMacroHint(mh) {
-  if (!mh || !mh.pos || mh.pos.layer !== viewLayer) return;
-  const el = keyEls.get(mh.pos.r + "," + mh.pos.c);
-  if (el) el.classList.add("hl-macro");
+  if (!mh || !mh.pos) return;
+  if (mh.pos.layer > 0) {
+    const lk = findLayerKey(mh.pos.layer);
+    const lkEl = lk && keyEls.get(lk.r + "," + lk.c);
+    if (lkEl) lkEl.classList.add("hl-layer");
+  }
+  if (mh.pos.layer === viewLayer) {
+    const el = keyEls.get(mh.pos.r + "," + mh.pos.c);
+    if (el) el.classList.add("hl-macro");
+  }
 }
 
 // #macroHint の文言を描画する。
@@ -2392,6 +2415,7 @@ window.addEventListener("resize", () => {
     if (PHYS_KEYS.length && KB.layerCount) {
       renderKeyboard();
       if (engine && engine.hint) paintHint(engine.hint);
+      if (engine) paintMacroHint(engine.macroHint);
     }
   }, 120);
 });

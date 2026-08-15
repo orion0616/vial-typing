@@ -225,6 +225,55 @@ function test_findMacroKeyPosition_returns_null_when_absent() {
   assert.equal(MacroDecoder.findMacroKeyPosition(layers, 5), null);
 }
 
+// --- findLayerAccessKeyPosition ---------------------------------------------
+
+// buildV1KeymapFragment に、L0の(1,0)にL2へのアクセスキーMO(2)を追加した断片。
+function buildV1KeymapFragmentWithLayerAccess() {
+  const layers = buildV1KeymapFragment();
+  layers[0][1][0] = { t: "mo", layer: 2 };
+  return layers;
+}
+
+function test_findLayerAccessKeyPosition_finds_mo_key_on_base_layer() {
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  assert.deepEqual(MacroDecoder.findLayerAccessKeyPosition(layers, 2), { r: 1, c: 0 });
+}
+
+function test_findLayerAccessKeyPosition_returns_null_for_base_layer_itself() {
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  assert.equal(MacroDecoder.findLayerAccessKeyPosition(layers, 0), null);
+}
+
+function test_findLayerAccessKeyPosition_returns_null_when_no_access_key() {
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  assert.equal(MacroDecoder.findLayerAccessKeyPosition(layers, 5), null);
+}
+
+// --- resolveMacroHighlight (表示レイヤーに応じた案内対象の切替) --------------
+
+function test_resolveMacroHighlight_targets_layer_access_key_when_view_layer_differs() {
+  // L2のマクロM0に前方一致した状態で、表示中はL0(まだ切り替えていない)
+  // -> MO(2)の位置がlayer-hint対象。マクロキー自体はまだ光らせない。
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  const mh = MacroDecoder.resolveMacroHint("-> b", ["->", "=>", "::"], layers);
+  const highlight = MacroDecoder.resolveMacroHighlight(mh, layers, 0);
+  assert.deepEqual(highlight, { layerHintPos: { r: 1, c: 0 }, macroHintPos: null });
+}
+
+function test_resolveMacroHighlight_targets_macro_key_when_view_layer_matches() {
+  // 表示レイヤーがL2(マクロキーのレイヤー)に一致 -> マクロキー自体がmacro-hint対象。
+  // アクセスキー(MO(2))は表示レイヤーに関わらず引き続き案内対象のまま。
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  const mh = MacroDecoder.resolveMacroHint("-> b", ["->", "=>", "::"], layers);
+  const highlight = MacroDecoder.resolveMacroHighlight(mh, layers, 2);
+  assert.deepEqual(highlight, { layerHintPos: { r: 1, c: 0 }, macroHintPos: { r: 0, c: 0 } });
+}
+
+function test_resolveMacroHighlight_returns_nulls_when_no_macro_hint() {
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  assert.deepEqual(MacroDecoder.resolveMacroHighlight(null, layers, 0), { layerHintPos: null, macroHintPos: null });
+}
+
 // --- resolveMacroHint (統合: 前方一致 -> マクロキー位置) --------------------
 
 function test_resolveMacroHint_returns_position_once_prefix_reached() {
@@ -288,6 +337,12 @@ const TESTS = [
   test_matchMacroPrefix_skips_null_entries,
   test_findMacroKeyPosition_finds_key_on_expected_layer,
   test_findMacroKeyPosition_returns_null_when_absent,
+  test_findLayerAccessKeyPosition_finds_mo_key_on_base_layer,
+  test_findLayerAccessKeyPosition_returns_null_for_base_layer_itself,
+  test_findLayerAccessKeyPosition_returns_null_when_no_access_key,
+  test_resolveMacroHighlight_targets_layer_access_key_when_view_layer_differs,
+  test_resolveMacroHighlight_targets_macro_key_when_view_layer_matches,
+  test_resolveMacroHighlight_returns_nulls_when_no_macro_hint,
   test_resolveMacroHint_returns_position_once_prefix_reached,
   test_resolveMacroHint_returns_null_before_prefix_reached,
   test_resolveMacroHint_returns_null_when_no_macros_defined,
