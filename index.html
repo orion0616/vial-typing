@@ -123,11 +123,14 @@
   .settings-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .modes { display: flex; gap: 4px; }
   .times { display: flex; gap: 4px; }
-  .modes button, .times button { padding: 4px 8px; font-size: 10.5px; box-shadow: 0 2px 0 var(--border); }
+  /* カテゴリチップは「記号・レイヤー」モード選択時だけ表示される、モード行の下のトグル列 */
+  .categories { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .categories[hidden] { display: none; }  /* class の display:flex が [hidden] のUA既定より優先されてしまうため明示 */
+  .modes button, .times button, .categories button { padding: 4px 8px; font-size: 10.5px; box-shadow: 0 2px 0 var(--border); }
   .settings-row #btnSound { padding: 5px 9px; font-size: 10.5px; }
   .settings-row .pref { font-size: 10px; gap: 3px; }
   .settings-row .pref select { padding: 4px 7px; font-size: 10.5px; }
-  .modes button.active {
+  .modes button.active, .categories button.active {
     background: linear-gradient(90deg, var(--accent2), #9d8ffa);
     border-color: var(--accent2); color: #fff;
     box-shadow: 0 2px 0 #5e4fd4;
@@ -365,7 +368,7 @@
     .toolbar { gap: 10px 14px; align-items: flex-start; }
     .ctrl-group.settings { margin-left: 0; }
     .ctrl-label { font-size: 10px; }
-    .modes button, .times button { padding: 5px 9px; font-size: 11px; }
+    .modes button, .times button, .categories button { padding: 5px 9px; font-size: 11px; }
     .pref { font-size: 11px; }
     .pref select { padding: 5px 8px; font-size: 12px; }
 
@@ -421,6 +424,7 @@
         <button data-mode="sym">記号・レイヤー</button>
         <button data-mode="mix">ミックス</button>
       </div>
+      <div class="categories" id="symCategories" hidden></div>
     </div>
     <div class="ctrl-group">
       <span class="ctrl-label">プレイ時間</span>
@@ -1579,6 +1583,47 @@ function flattenSymCategories(categories) {
   return out;
 }
 
+/* ---- sym カテゴリ選択（「記号・レイヤー」モードのカテゴリON/OFFチップ） ---- */
+
+let SYM_CATEGORIES = [];          // problems.json の sym.categories（生データ）
+let symCatEnabled = new Set();    // ON にしているカテゴリ id の集合
+const SYM_CATS_STORE_KEY = "cornixSymCats";
+
+// ON のカテゴリだけを平坦化して出題プールを作り直す。bags のキャッシュ済み
+// シャッフル列も古いプール由来なので合わせて捨てる（drawFrom 参照）。
+function rebuildSymItems() {
+  SYM_ITEMS = flattenSymCategories(SYM_CATEGORIES.filter(cat => symCatEnabled.has(cat.id)));
+  delete bags.sym;
+}
+
+function saveSymCatEnabled() {
+  try { localStorage.setItem(SYM_CATS_STORE_KEY, JSON.stringify([...symCatEnabled])); } catch (e) {}
+}
+
+// 「記号・レイヤー」モードのときだけカテゴリチップ行を表示する
+function updateSymCategoriesVisibility() {
+  $("symCategories").hidden = engine.mode !== "sym";
+}
+
+function buildSymCategoryChips() {
+  const wrap = $("symCategories");
+  wrap.innerHTML = "";
+  for (const cat of SYM_CATEGORIES) {
+    const b = document.createElement("button");
+    b.textContent = cat.label;
+    b.classList.toggle("active", symCatEnabled.has(cat.id));
+    b.addEventListener("click", () => {
+      if (symCatEnabled.has(cat.id)) symCatEnabled.delete(cat.id);
+      else symCatEnabled.add(cat.id);
+      b.classList.toggle("active", symCatEnabled.has(cat.id));
+      saveSymCatEnabled();
+      rebuildSymItems();
+    });
+    wrap.appendChild(b);
+  }
+  updateSymCategoriesVisibility();
+}
+
 async function loadProblems() {
   try {
     const res = await fetch("problems.json");
@@ -1588,7 +1633,19 @@ async function loadProblems() {
     EN_SENTS = data.en.sentences;
     JP_WORDS = data.jp.words;
     JP_SENTS = data.jp.sentences;
-    SYM_ITEMS = flattenSymCategories(data.sym.categories);
+    SYM_CATEGORIES = data.sym.categories || [];
+    const allIds = SYM_CATEGORIES.map(cat => cat.id);
+    let saved = null;
+    try {
+      const raw = localStorage.getItem(SYM_CATS_STORE_KEY);
+      if (raw != null) saved = JSON.parse(raw);
+    } catch (e) {}
+    // 保存値が配列なら（空配列＝全OFFも含めて）そのまま復元し、未保存（初回）だけ全ONにする
+    symCatEnabled = Array.isArray(saved)
+      ? new Set(saved.filter(id => allIds.includes(id)))
+      : new Set(allIds);
+    rebuildSymItems();
+    buildSymCategoryChips();
     problemsReady = true;
   } catch (e) {
     problemsReady = false;
@@ -1672,6 +1729,11 @@ const engine = {
     if (mode === "mix") {
       const r = Math.random();
       mode = r < 0.35 ? "en" : r < 0.7 ? "jp" : "sym";
+      // ミックス中にカテゴリを全OFFにしていた場合、sym の出題プールが空になり
+      // drawFrom() が undefined を返してしまう。ミックスは常に何かを出す必要が
+      // あるので en/jp にフォールバックする（「記号・レイヤー」単独モードの
+      // ガードは start() 側で別途行う）
+      if (mode === "sym" && !SYM_ITEMS.length) mode = Math.random() < 0.5 ? "en" : "jp";
     }
     if (mode === "en")
       return Math.random() < 0.2
@@ -1700,6 +1762,11 @@ const engine = {
     if (!KB.layerCount) {
       $("typeline").innerHTML =
         '<span class="rest" style="font-size:20px">⌨️ 先にキーボードを読み込んでください（「キーボードから読み取る」または vial.json / .vil をドロップ）</span>';
+      return;
+    }
+    if (this.mode === "sym" && !SYM_ITEMS.length) {
+      $("typeline").innerHTML =
+        '<span class="rest" style="font-size:20px">🏷️ カテゴリを1つ以上ONにしてください</span>';
       return;
     }
     if ($("resultDlg").open) $("resultDlg").close();
@@ -2012,6 +2079,7 @@ document.querySelectorAll(".modes button").forEach(b => {
     document.querySelectorAll(".modes button").forEach(x => x.classList.remove("active"));
     b.classList.add("active");
     engine.mode = b.dataset.mode;
+    updateSymCategoriesVisibility();
     engine.idle();
   });
 });
