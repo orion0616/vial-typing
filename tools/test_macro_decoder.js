@@ -161,6 +161,107 @@ function test_decodeMacroBuffer_accepts_uint8array() {
   assert.deepEqual(MacroDecoder.decodeMacroBuffer(bytes), ["::"]);
 }
 
+// --- bytesToHex / hexToBytes (localStorage永続化のhex文字列化) --------------
+
+function test_bytesToHex_hexToBytes_round_trip_real_vector() {
+  // M0(実測ベクタの先頭)をそのまま hex 化 -> 復元して一致することを確認
+  const hex = ["01", "01", "2d", "01", "02", "e1", "01", "01", "37", "01", "03", "e1", "00"];
+  const bytes = bytesFromHex(hex);
+  const encoded = MacroDecoder.bytesToHex(bytes);
+  assert.equal(encoded, hex.join(""));
+  assert.deepEqual(MacroDecoder.hexToBytes(encoded), bytes);
+}
+
+function test_bytesToHex_hexToBytes_round_trip_empty() {
+  assert.equal(MacroDecoder.bytesToHex([]), "");
+  assert.deepEqual(MacroDecoder.hexToBytes(""), []);
+}
+
+function test_bytesToHex_accepts_uint8array() {
+  assert.equal(MacroDecoder.bytesToHex(new Uint8Array([0, 255, 16])), "00ff10");
+}
+
+// --- matchMacroPrefix (案内マッチングの純関数版) ----------------------------
+
+function test_matchMacroPrefix_returns_longest_prefix_match() {
+  assert.deepEqual(MacroDecoder.matchMacroPrefix("-> b", ["->", "=>", "::"]), { index: 0, text: "->" });
+}
+
+function test_matchMacroPrefix_returns_null_before_prefix_is_reached() {
+  // "a->" の a 時点(残り文字列全体が "a->")では、どのマクロ出力の前方一致にもならない
+  assert.equal(MacroDecoder.matchMacroPrefix("a->", ["->", "=>", "::"]), null);
+}
+
+function test_matchMacroPrefix_returns_null_for_empty_macro_list() {
+  assert.equal(MacroDecoder.matchMacroPrefix("-> b", []), null);
+}
+
+function test_matchMacroPrefix_skips_null_entries() {
+  assert.deepEqual(MacroDecoder.matchMacroPrefix("::x", [null, "::"]), { index: 1, text: "::" });
+}
+
+// --- findMacroKeyPosition ---------------------------------------------------
+
+// v1相当のキーマップ断片: L0/L1は文字キーのみ、L2の(0,0)/(0,1)/(0,2)にM0/M1/M2
+// (qmk_id="M0"等、0x7700+indexの"macro"タイプ)を配置。
+function buildV1KeymapFragment() {
+  const filler = () => Array.from({ length: 3 }, () =>
+    Array.from({ length: 3 }, () => ({ t: "kc", code: 0x04, mods: 0 })));
+  const l2 = filler();
+  l2[0][0] = { t: "macro", index: 0 };
+  l2[0][1] = { t: "macro", index: 1 };
+  l2[0][2] = { t: "macro", index: 2 };
+  return [filler(), filler(), l2];
+}
+
+function test_findMacroKeyPosition_finds_key_on_expected_layer() {
+  const layers = buildV1KeymapFragment();
+  assert.deepEqual(MacroDecoder.findMacroKeyPosition(layers, 0), { layer: 2, r: 0, c: 0 });
+  assert.deepEqual(MacroDecoder.findMacroKeyPosition(layers, 2), { layer: 2, r: 0, c: 2 });
+}
+
+function test_findMacroKeyPosition_returns_null_when_absent() {
+  const layers = buildV1KeymapFragment();
+  assert.equal(MacroDecoder.findMacroKeyPosition(layers, 5), null);
+}
+
+// --- resolveMacroHint (統合: 前方一致 -> マクロキー位置) --------------------
+
+function test_resolveMacroHint_returns_position_once_prefix_reached() {
+  const layers = buildV1KeymapFragment();
+  const hint = MacroDecoder.resolveMacroHint("-> b", ["->", "=>", "::"], layers);
+  assert.deepEqual(hint, { index: 0, text: "->", pos: { layer: 2, r: 0, c: 0 } });
+}
+
+function test_resolveMacroHint_returns_null_before_prefix_reached() {
+  const layers = buildV1KeymapFragment();
+  assert.equal(MacroDecoder.resolveMacroHint("a->", ["->", "=>", "::"], layers), null);
+}
+
+function test_resolveMacroHint_returns_null_when_no_macros_defined() {
+  const layers = buildV1KeymapFragment();
+  assert.equal(MacroDecoder.resolveMacroHint("-> b", [], layers), null);
+}
+
+// --- formatMacroSummary ------------------------------------------------------
+
+function test_formatMacroSummary_lists_each_macro_output() {
+  assert.equal(MacroDecoder.formatMacroSummary(["->", "=>", "::"]), "マクロ3件: -> / => / ::");
+}
+
+function test_formatMacroSummary_truncates_long_output() {
+  assert.equal(MacroDecoder.formatMacroSummary(["0123456789"], 4), "マクロ1件: 0123…");
+}
+
+function test_formatMacroSummary_marks_undecodable_macros() {
+  assert.equal(MacroDecoder.formatMacroSummary([null, "::"]), "マクロ2件: (解析不能) / ::");
+}
+
+function test_formatMacroSummary_returns_null_for_empty_or_missing_list() {
+  assert.equal(MacroDecoder.formatMacroSummary([]), null);
+  assert.equal(MacroDecoder.formatMacroSummary(null), null);
+}
+
 const TESTS = [
   test_splitMacroBuffer_splits_on_zero_byte,
   test_splitMacroBuffer_empty_macro_between_terminators,
@@ -178,6 +279,22 @@ const TESTS = [
   test_decodeMacroBuffer_decodes_real_m0_m1_m2_vectors,
   test_decodeMacroBuffer_treats_empty_macro_as_null,
   test_decodeMacroBuffer_accepts_uint8array,
+  test_bytesToHex_hexToBytes_round_trip_real_vector,
+  test_bytesToHex_hexToBytes_round_trip_empty,
+  test_bytesToHex_accepts_uint8array,
+  test_matchMacroPrefix_returns_longest_prefix_match,
+  test_matchMacroPrefix_returns_null_before_prefix_is_reached,
+  test_matchMacroPrefix_returns_null_for_empty_macro_list,
+  test_matchMacroPrefix_skips_null_entries,
+  test_findMacroKeyPosition_finds_key_on_expected_layer,
+  test_findMacroKeyPosition_returns_null_when_absent,
+  test_resolveMacroHint_returns_position_once_prefix_reached,
+  test_resolveMacroHint_returns_null_before_prefix_reached,
+  test_resolveMacroHint_returns_null_when_no_macros_defined,
+  test_formatMacroSummary_lists_each_macro_output,
+  test_formatMacroSummary_truncates_long_output,
+  test_formatMacroSummary_marks_undecodable_macros,
+  test_formatMacroSummary_returns_null_for_empty_or_missing_list,
 ];
 
 if (require.main === module) {

@@ -189,12 +189,126 @@
     });
   }
 
+  /**
+   * バイト列を hex 文字列(区切りなし、小文字2桁/バイト)にする。localStorage は
+   * バイナリを保持できないため、WebHID で読んだマクロ生バッファ(Uint8Array)を
+   * JSON に保存できる形にするのに使う。
+   * @param {Uint8Array|number[]} bytes
+   * @returns {string}
+   */
+  function bytesToHex(bytes) {
+    var arr = Array.isArray(bytes) ? bytes : Array.from(bytes);
+    return arr.map(function (b) { return (b & 0xff).toString(16).padStart(2, "0"); }).join("");
+  }
+
+  /**
+   * bytesToHex の逆変換。奇数長・空文字列も壊れずに扱う(空文字列は空配列)。
+   * @param {string} hex
+   * @returns {number[]}
+   */
+  function hexToBytes(hex) {
+    var s = String(hex || "");
+    var out = [];
+    for (var i = 0; i + 1 < s.length; i += 2) out.push(parseInt(s.substr(i, 2), 16));
+    return out;
+  }
+
+  /**
+   * 残り文字列(まだ打っていない部分)の先頭が、いずれかのマクロ出力と前方一致するか
+   * 調べる。一致するものが複数あれば最長一致を採用する(短いマクロが長いマクロの
+   * 接頭辞になるケースの曖昧さ回避)。decodeMacroBuffer の null(空/案内不能)エントリは無視する。
+   * @param {string} rest
+   * @param {(string|null)[]} macroTexts decodeMacroBuffer と同じ、マクロインデックス順の配列
+   * @returns {{index:number, text:string}|null}
+   */
+  function matchMacroPrefix(rest, macroTexts) {
+    if (!rest || !macroTexts || !macroTexts.length) return null;
+    var best = null;
+    for (var i = 0; i < macroTexts.length; i++) {
+      var t = macroTexts[i];
+      if (!t || !rest.startsWith(t)) continue;
+      if (!best || t.length > best.text.length) best = { index: i, text: t };
+    }
+    return best;
+  }
+
+  /**
+   * マクロキー(qmk_id="M<index>"、内部的には 0x7700+index の "macro" タイプ)が
+   * 置かれているレイヤー/行/列を探す、DOM 非依存の簡易版。layers は
+   * [layer][row][col] = {t, index, ...} の3次元配列(index.html の buildLayer 等で
+   * デコード済みのキー表現と同じ形)。同じマクロが複数箇所にあれば、レイヤー番号が
+   * 低い方・見つかった順で最初のものを返す。
+   *
+   * index.html 本体側の findMacroKey() は、これに加えて物理キーの存在チェック
+   * (physHas)・トランスペアレントキーのベースレイヤーへのフォールバック(effKey)も
+   * 行う。この関数はそれらを省いた素の探索(テスト・参照用)。
+   * @param {Array} layers
+   * @param {number} index
+   * @returns {{layer:number, r:number, c:number}|null}
+   */
+  function findMacroKeyPosition(layers, index) {
+    if (!Array.isArray(layers)) return null;
+    for (var L = 0; L < layers.length; L++) {
+      var grid = layers[L];
+      if (!grid) continue;
+      for (var r = 0; r < grid.length; r++) {
+        var row = grid[r];
+        if (!row) continue;
+        for (var c = 0; c < row.length; c++) {
+          var k = row[c];
+          if (k && k.t === "macro" && k.index === index) return { layer: L, r: r, c: c };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * matchMacroPrefix + findMacroKeyPosition をまとめた、案内フック1回分の結果。
+   * マクロ出力への前方一致が無ければ null(pos が見つからない場合も、一致自体は
+   * 有効なので null にはしない — pos: null のオブジェクトを返す)。
+   * @param {string} rest
+   * @param {(string|null)[]} macroTexts
+   * @param {Array} layers
+   * @returns {{index:number, text:string, pos:({layer:number,r:number,c:number}|null)}|null}
+   */
+  function resolveMacroHint(rest, macroTexts, layers) {
+    var match = matchMacroPrefix(rest, macroTexts);
+    if (!match) return null;
+    return { index: match.index, text: match.text, pos: findMacroKeyPosition(layers, match.index) };
+  }
+
+  /**
+   * マクロ読込結果をログ表示用の短い要約文字列にする。
+   * 例: "マクロ3件: -> / => / ::"。出力が長いマクロは maxChars 文字で切って "…" を付ける。
+   * デコードできなかった(null)マクロは "(解析不能)" と表示する(件数からは静かに除外しない)。
+   * @param {(string|null)[]} texts
+   * @param {number} [maxChars=8]
+   * @returns {string|null} texts が空/未指定なら null(「マクロ自体が無い」と「0件」を
+   *   呼び出し側で区別できるように、空文字列ではなく null を返す)
+   */
+  function formatMacroSummary(texts, maxChars) {
+    if (!texts || !texts.length) return null;
+    var max = maxChars || 8;
+    var parts = texts.map(function (t) {
+      if (t == null) return "(解析不能)";
+      return t.length > max ? t.slice(0, max) + "…" : t;
+    });
+    return "マクロ" + texts.length + "件: " + parts.join(" / ");
+  }
+
   var api = {
     splitMacroBuffer: splitMacroBuffer,
     parseMacroActions: parseMacroActions,
     decodeActionsToText: decodeActionsToText,
     decodeMacroBuffer: decodeMacroBuffer,
-    jisChars: jisChars
+    jisChars: jisChars,
+    bytesToHex: bytesToHex,
+    hexToBytes: hexToBytes,
+    matchMacroPrefix: matchMacroPrefix,
+    findMacroKeyPosition: findMacroKeyPosition,
+    resolveMacroHint: resolveMacroHint,
+    formatMacroSummary: formatMacroSummary
   };
 
   if (typeof module !== "undefined" && module.exports) {

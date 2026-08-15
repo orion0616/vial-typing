@@ -901,9 +901,21 @@ const KB = { layers: [], layerCount: 0, source: "sample" };
 // デコードできなかった/空のマクロは null。デバイスにマクロが無い・読めない場合は
 // 空配列のままになり、マクロ案内はサイレントに無効化される。
 let MACRO_TEXTS = [];
+// WebHID の macro_get_buffer で読んだ生バイト列の hex 文字列。localStorage への永続化に使う
+// (バイナリのまま JSON化できないため)。.vil 由来のマクロには生バイト列が無いので null のまま
+// — その場合 saveKeymap() は MACRO_TEXTS(デコード済み文字列)側をフォールバック保存する。
+let MACRO_RAW_HEX = null;
 function setMacros(texts) {
   MACRO_TEXTS = texts || [];
   engine && engine.refreshHint();
+}
+// WebHID/localStorage復元で読んだ生バイト列からマクロ案内をセットする。生バイト列を
+// hex 文字列として保持しておくことで、そのまま localStorage に永続化できる
+// (復元時に毎回再デコードするので、デコードロジックを直せば保存済みキーマップの
+// 復元結果にも直ちに反映される)。
+function setMacrosFromBuffer(bytes) {
+  MACRO_RAW_HEX = MacroDecoder.bytesToHex(bytes);
+  setMacros(MacroDecoder.decodeMacroBuffer(bytes));
 }
 
 // visual definition helper: rows are written left-to-right as seen on the keyboard
@@ -995,18 +1007,24 @@ function setKeymap(layers, source, label, restored) {
   engine && engine.refreshHint();
 }
 
-// 直近のレイアウト定義＋キーマップをlocalStorageへ保存
+// 直近のレイアウト定義＋キーマップをlocalStorageへ保存。
+// マクロは MACRO_RAW_HEX(WebHIDで読んだ生バイト列)があればそれを優先して保存し、
+// 無ければ MACRO_TEXTS(.vil由来などデコード済み文字列のみの場合)をフォールバック保存する。
 function saveKeymap(layers, source, label) {
   try {
-    localStorage.setItem(KEYMAP_STORE_KEY, JSON.stringify({
+    const payload = {
       v: 1, source, label,
       matrixRows: MATRIX_ROWS, matrixCols: MATRIX_COLS,
       physKeys: PHYS_KEYS, kbName: KBDEF.name, layers
-    }));
+    };
+    if (MACRO_RAW_HEX) payload.macroHex = MACRO_RAW_HEX;
+    else if (MACRO_TEXTS.length) payload.macroTexts = MACRO_TEXTS;
+    localStorage.setItem(KEYMAP_STORE_KEY, JSON.stringify(payload));
   } catch (e) { /* 容量超過/プライベートモード等は無視 */ }
 }
 
-// 保存済みレイアウト＋キーマップを復元（成功時true）
+// 保存済みレイアウト＋キーマップを復元（成功時true）。マクロも一緒に復元し、
+// 接続なしで遊ぶ場合でもマクロ案内が機能するようにする（読込結果は読み取りログに出す）。
 function restoreSavedKeymap() {
   try {
     const raw = localStorage.getItem(KEYMAP_STORE_KEY);
@@ -1019,6 +1037,21 @@ function restoreSavedKeymap() {
     PHYS_KEYS = d.physKeys;
     KBDEF.name = d.kbName || d.label || "Keyboard";
     renderKeyboard();
+    if (typeof d.macroHex === "string" && d.macroHex) {
+      try {
+        setMacrosFromBuffer(MacroDecoder.hexToBytes(d.macroHex));
+        dlog("マクロ復元: " + (MacroDecoder.formatMacroSummary(MACRO_TEXTS) || "マクロ0件"));
+      } catch (e) {
+        MACRO_RAW_HEX = null; setMacros([]);
+        dlog("マクロ復元: デコードに失敗（" + e.message + "）");
+      }
+    } else if (Array.isArray(d.macroTexts) && d.macroTexts.length) {
+      setMacros(d.macroTexts);
+      dlog("マクロ復元: " + (MacroDecoder.formatMacroSummary(MACRO_TEXTS) || "マクロ0件"));
+    } else {
+      setMacros([]);
+      dlog("マクロ復元: 保存データにマクロなし");
+    }
     setKeymap(d.layers, d.source || "vil", d.label || "保存済みキーマップ", true);
     return true;
   } catch (e) { return false; }
@@ -1029,7 +1062,7 @@ function forgetSavedKeymap() {
   try { localStorage.removeItem(KEYMAP_STORE_KEY); } catch (e) {}
   KB.layers = []; KB.layerCount = 0; KB.source = "sample"; KB.label = "";
   charCache.clear();
-  MACRO_TEXTS = [];  // 前のキーボードのマクロ案内を引き継がない
+  MACRO_TEXTS = []; MACRO_RAW_HEX = null;  // 前のキーボードのマクロ案内を引き継がない
   showKbPlaceholder();
   buildLayerTabs(); rebuildLayerSelects();
   const st = document.getElementById("status");
@@ -1401,6 +1434,16 @@ function renderMacroHint(mh) {
     escapeHtml(mh.text) + "」をまとめて入力できます";
 }
 
+// プレイ中にマクロ前方一致が起きた瞬間だけ devtools コンソールへトレースを残す
+// (実機での「案内が出ない」調査用。読み取りログ(dlog)とは別に、毎打鍵ここだけ確認すれば
+// 「一致自体はしているのに描画されない」のか「そもそも一致していない」のかを切り分けられる)。
+function logMacroMatch(mh) {
+  if (!mh) return;
+  const where = mh.pos ? "L" + mh.pos.layer + "(" + mh.pos.r + "," + mh.pos.c + ")" : "(キーマップ未検出)";
+  const rendered = !!(mh.pos && mh.pos.layer === viewLayer);
+  console.log("[vial-typing] match: M" + mh.index + " at " + where + ", rendered: " + (rendered ? "yes" : "no"));
+}
+
 /* ---------- 5. WebHID (Vial/VIA protocol) + .vil import ---------- */
 
 const CMD_GET_LAYER_COUNT = 0x11, CMD_GET_BUFFER = 0x12;
@@ -1541,26 +1584,54 @@ async function connectHID() {
     // マクロバッファの読み取り。デバイスが未対応/マクロ0件/読み取り失敗のいずれでも
     // 従来動作（マクロ案内なし）に静かにフォールバックする（キーマップ本体の読み取りは
     // ここまでで完了しているので、ここで例外を投げて上の catch に落とさない）。
+    // ただし「静かに」は読み取りログについては適用しない: 0件・非対応・失敗を
+    // 区別できないと実機での不具合調査ができないため、分岐ごとに必ず1行残す。
+    // 非対応コマンドへの応答は id_unhandled(0xFF)になる(vial-qmk の via.c 系実装の
+    // 慣習。keymap-studio/tools/apply_keymap.py の _xfer_checked と同じ判定)。
+    // これを確認せずに応答2バイト目以降を読むと、非対応時に残る値(送信ペイロードの
+    // 0埋め部分がそのまま返る実装もある)を件数/サイズと誤認しうるため、各応答で
+    // 明示的にチェックする。
+    MACRO_RAW_HEX = null;
     try {
       const countR = await hidCmdRetry(dev, [CMD_MACRO_GET_COUNT]);
-      const macroCount = countR[1] || 0;
-      if (macroCount > 0) {
-        const sizeR = await hidCmdRetry(dev, [CMD_MACRO_GET_BUFFER_SIZE]);
-        const macroSize = (sizeR[1] << 8) | sizeR[2];
-        if (macroSize > 0 && macroSize < 0x10000) {
-          const mbuf = new Uint8Array(macroSize);
-          for (let off = 0; off < macroSize; off += 28) {
-            const size = Math.min(28, macroSize - off);
-            const r = await hidCmdRetry(dev, [CMD_MACRO_GET_BUFFER, (off >> 8) & 0xFF, off & 0xFF, size]);
-            mbuf.set(r.subarray(4, 4 + size), off);
-          }
-          setMacros(MacroDecoder.decodeMacroBuffer(mbuf));
-          dlog("マクロ読み取りOK: " + macroCount + "個（バッファ " + macroSize + "バイト）");
-        } else {
-          setMacros([]);
-        }
-      } else {
+      if (countR[0] === 0xFF) {
+        dlog("マクロ読み取り: コマンド非対応（id_unhandled, 0x0C GET_COUNT）");
         setMacros([]);
+      } else {
+        const macroCount = countR[1] || 0;
+        if (macroCount === 0) {
+          dlog("マクロ読み取り: 0件（このキーボードにマクロは定義されていません）");
+          setMacros([]);
+        } else {
+          const sizeR = await hidCmdRetry(dev, [CMD_MACRO_GET_BUFFER_SIZE]);
+          if (sizeR[0] === 0xFF) {
+            dlog("マクロ読み取り: コマンド非対応（id_unhandled, 0x0D GET_BUFFER_SIZE）");
+            setMacros([]);
+          } else {
+            const macroSize = (sizeR[1] << 8) | sizeR[2];
+            if (!(macroSize > 0 && macroSize < 0x10000)) {
+              dlog("マクロ読み取り: バッファサイズが不正 (" + macroSize + ")");
+              setMacros([]);
+            } else {
+              const mbuf = new Uint8Array(macroSize);
+              let unhandledOffset = -1;
+              for (let off = 0; off < macroSize; off += 28) {
+                const size = Math.min(28, macroSize - off);
+                const r = await hidCmdRetry(dev, [CMD_MACRO_GET_BUFFER, (off >> 8) & 0xFF, off & 0xFF, size]);
+                if (r[0] === 0xFF) { unhandledOffset = off; break; }
+                mbuf.set(r.subarray(4, 4 + size), off);
+              }
+              if (unhandledOffset >= 0) {
+                dlog("マクロ読み取り: コマンド非対応（id_unhandled, 0x0E GET_BUFFER, offset=" + unhandledOffset + "）");
+                setMacros([]);
+              } else {
+                setMacrosFromBuffer(mbuf);
+                dlog("マクロ読み取りOK（" + macroCount + "個、バッファ " + macroSize + "バイト）: " +
+                     (MacroDecoder.formatMacroSummary(MACRO_TEXTS) || "マクロ0件（デコード結果）"));
+              }
+            }
+          }
+        }
       }
     } catch (e) {
       dlog("マクロ読み取りをスキップ（非対応 or 失敗）: " + e.message);
@@ -1602,7 +1673,9 @@ function loadVilText(text, name) {
     while (layers.length > 1 && layers[layers.length - 1].every(
       row => row.every(k => k.t === "none" || k.t === "trans"))) layers.pop();
     // マクロが含まれていれば案内に使う。含まれない/パース不能なら静かに無効化する
-    // (このファイルにマクロが無いこと自体はエラーではない)。
+    // (このファイルにマクロが無いこと自体はエラーではない)。.vil には生バイト列が無いので
+    // MACRO_RAW_HEX はリセットする(前に読んだHIDデバイスのhexを引き継がない)。
+    MACRO_RAW_HEX = null;
     try { setMacros(decodeVilMacros(data.macro)); }
     catch (e) { setMacros([]); }
     setKeymap(layers, "vil", name);
@@ -2127,22 +2200,16 @@ const engine = {
   },
 
   // 残り文字列(まだ打っていない部分)の先頭がいずれかのマクロの出力と前方一致するか
-  // 調べる。一致するものが複数あれば最長一致を採用する(短いマクロが長いマクロの
-  // 接頭辞になるケースの曖昧さ回避)。日本語(ローマ字)アイテムは対象外
+  // 調べる（前方一致の判定自体は macro-decoder.js の matchMacroPrefix に切り出し済み、
+  // node でユニットテスト済み）。日本語(ローマ字)アイテムは対象外
   // (マクロの出力は記号列前提で、かな入力とは噛み合わないため)。
   findMacroGuidance() {
     if (!MACRO_TEXTS.length || this.isJP()) return null;
     const rest = this.text.slice(this.pos);
     if (!rest) return null;
-    let best = null;
-    for (let i = 0; i < MACRO_TEXTS.length; i++) {
-      const t = MACRO_TEXTS[i];
-      if (!t || !rest.startsWith(t)) continue;
-      if (!best || t.length > best.text.length) best = { index: i, text: t };
-    }
-    if (!best) return null;
-    best.pos = findMacroKey(best.index);
-    return best;
+    const match = MacroDecoder.matchMacroPrefix(rest, MACRO_TEXTS);
+    if (!match) return null;
+    return { index: match.index, text: match.text, pos: findMacroKey(match.index) };
   },
 
   refreshHint() {
@@ -2162,12 +2229,14 @@ const engine = {
       hintEl.innerHTML = '⚠ このキーマップでは「<b>' + escapeHtml(dispChar(ch)) +
         "</b>」が見つかりません（Enterでスキップ）";
       paintMacroHint(mh);
+      logMacroMatch(mh);
       renderMacroHint(mh);
       return;
     }
     if (h.layer !== viewLayer) setViewLayer(h.layer);
     else paintHint(h);
     paintMacroHint(mh);
+    logMacroMatch(mh);
     let html = "";
     if (h.shiftKey && h.shiftKey.fromBase && h.layerKey) {
       // Shift lives on the pre-switch layer: press order matters
