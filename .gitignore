@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+
+# tools/gen_local_corpus.py の生成物。持ち主の実コードから抜き出した行を含む
+# ため、絶対にコミットしない(生成のたびに手元で作り直す前提のローカル専用ファイル)。
+problems.local.json

@@ -1854,6 +1854,23 @@ function buildSymCategoryChips() {
   updateSymCategoriesVisibility();
 }
 
+// tools/gen_local_corpus.py が生成する持ち主専用のローカルコーパス
+// (problems.local.json、.gitignore 済み)を読み込み、あれば sym.categories に
+// 追記する。存在しない(404)のがむしろ通常状態なので、失敗時は静かに無視して
+// 続行する(problems.json 自体の読み込み失敗と違い problemsReady には影響させない)。
+async function loadLocalCorpus() {
+  try {
+    const res = await fetch("problems.local.json");
+    if (!res.ok) return;
+    const data = await res.json();
+    const localCats = (data.sym && data.sym.categories) || [];
+    if (localCats.length) SYM_CATEGORIES = SYM_CATEGORIES.concat(localCats);
+  } catch (e) {
+    // 404 / オフライン / JSON 破損 のいずれもここで飲み込む(ローカル専用の
+    // 追加コンテンツが無いだけなので、本体の問題データ読み込みは妨げない)。
+  }
+}
+
 async function loadProblems() {
   try {
     const res = await fetch("problems.json");
@@ -1864,6 +1881,7 @@ async function loadProblems() {
     JP_WORDS = data.jp.words;
     JP_SENTS = data.jp.sentences;
     SYM_CATEGORIES = data.sym.categories || [];
+    await loadLocalCorpus();
     const allIds = SYM_CATEGORIES.map(cat => cat.id);
     let saved = null;
     try {

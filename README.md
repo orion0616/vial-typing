@@ -27,6 +27,20 @@ python3 -m http.server
 
 を実行し、`http://localhost:8000/` にアクセスしてください。
 
+## ローカルコーパスの生成（任意）
+
+同梱の `problems.json`（rust/java/markdown）は汎用のサンプル行です。手元の実プロジェクトから実際に書いたコード・文章の行を抜き出し、自分のタイピング傾向に近い練習題材を追加したい場合は `tools/gen_local_corpus.py` を使います。
+
+```bash
+python3 tools/gen_local_corpus.py --src <ディレクトリ> [--src <ディレクトリ> ...] [-o problems.local.json]
+```
+
+- 指定ディレクトリ以下を再帰的に走査し、`.rs` / `.java` / `.md` ファイルから、印字可能 ASCII のみ・長さ15〜70文字程度の行を抽出します（インデントは落とし、重複は除去、import/use文やコメント行だけの行は完全除外せず比率を絞って混ぜます）。処理は決定的なので、同じ入力なら常に同じ出力になります
+- 出力は `problems.local.json`（`-o` で変更可）。`problems.json` の `sym.categories` と同形のカテゴリ（`local-rust` / `local-java` / `local-markdown`）として書き出されます。該当行が1件も無かった言語のカテゴリは出力されません
+- `--max-per-lang`（既定300）で言語ごとの最大採用行数を調整できます
+- `problems.local.json` は **`.gitignore` 済みで、このリポジトリにコミットされません**（手元の実コード由来のため）。`index.html` は起動時に `problems.json` を読み込んだ後、`problems.local.json` があれば自動でカテゴリに追加します（無ければ何も起きません）
+- `tools/validate_problems.py`（引数無し）は `problems.json` に加えて `problems.local.json` が存在すればそれも検証します
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](./LICENSE) for details.

@@ -14,7 +14,13 @@
 - 同一カテゴリ内に重複した行が無い
 
 使い方:
-    python3 tools/validate_problems.py [problems.json のパス]
+    python3 tools/validate_problems.py [検証するファイルのパス]
+
+パスを省略した場合、problems.json に加えて problems.local.json が存在すれば
+それも検証する(gen_local_corpus.py が生成するローカル専用コーパス。
+.gitignore 済みで存在しない環境もあるため、無ければ静かにスキップする)。
+パスを明示した場合はそのファイル1つだけを検証する(従来どおりの単一ファイル
+検証)。
 
 全カテゴリが検証を通れば終了コード 0、1 件でも違反があれば違反内容を一覧
 表示して終了コード 1 で落ちる。
@@ -82,31 +88,61 @@ def validate_sym(data: dict) -> list[str]:
     return errors
 
 
-def main(argv: list[str]) -> int:
-    default_path = Path(__file__).resolve().parent.parent / "problems.json"
-    path = Path(argv[0]) if argv else default_path
+def resolve_paths(argv: list[str], repo_root: Path, local_exists: bool) -> list[Path]:
+    """検証対象ファイルの一覧を決める(純関数。ファイルシステムには触れない)。
+
+    引数でパスを指定した場合はそのファイル1つだけ(従来どおり)。
+    無指定の場合は problems.json に加え、problems.local.json が存在するなら
+    それも対象にする(local_exists はファイルシステムの実際の存在確認結果を
+    呼び出し側から渡してもらう。テストで実ファイルを用意しなくても検証できる
+    ようにするため)。
+    """
+    if argv:
+        return [Path(argv[0])]
+    paths = [repo_root / "problems.json"]
+    if local_exists:
+        paths.append(repo_root / "problems.local.json")
+    return paths
+
+
+def validate_file(path: Path) -> tuple[bool, list[str]]:
+    """1ファイルを検証する。(成功したか, 違反メッセージ一覧) を返す。
+
+    ファイルが存在しない・JSON として壊れている場合も「違反」として
+    メッセージ1件に落とし込む(呼び出し側は成否だけ見れば良いようにする)。
+    """
     if not path.exists():
-        print(f"エラー: ファイルが見つかりません: {path}", file=sys.stderr)
-        return 1
+        return False, [f"ファイルが見つかりません: {path}"]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        print(f"エラー: JSON のパースに失敗しました: {e}", file=sys.stderr)
-        return 1
-
+        return False, [f"JSON のパースに失敗しました: {e}"]
     errors = validate_sym(data)
-    if errors:
-        print(f"検証失敗: {len(errors)} 件の違反")
-        for e in errors:
-            print(f"  - {e}")
-        return 1
+    return (not errors), errors
 
-    categories = data["sym"]["categories"]
-    total_items = sum(len(c["items"]) for c in categories)
-    print(f"検証成功: {len(categories)} カテゴリ, 計 {total_items} 行")
-    for c in categories:
-        print(f"  - {c.get('id')}: {len(c['items'])} 行")
-    return 0
+
+def main(argv: list[str]) -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    local_exists = (repo_root / "problems.local.json").exists()
+    paths = resolve_paths(argv, repo_root, local_exists)
+
+    overall_ok = True
+    for path in paths:
+        ok, errors = validate_file(path)
+        if not ok:
+            overall_ok = False
+            print(f"[{path.name}] 検証失敗: {len(errors)} 件の違反")
+            for e in errors:
+                print(f"  - {e}")
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        categories = data["sym"]["categories"]
+        total_items = sum(len(c["items"]) for c in categories)
+        print(f"[{path.name}] 検証成功: {len(categories)} カテゴリ, 計 {total_items} 行")
+        for c in categories:
+            print(f"  - {c.get('id')}: {len(c['items'])} 行")
+
+    return 0 if overall_ok else 1
 
 
 if __name__ == "__main__":

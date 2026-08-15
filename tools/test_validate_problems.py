@@ -9,10 +9,18 @@ assert ベースの素朴なランナーで実行する:
 
 import os
 import sys
+import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from validate_problems import is_printable_ascii, validate_category, validate_sym
+from validate_problems import (
+    is_printable_ascii,
+    resolve_paths,
+    validate_category,
+    validate_file,
+    validate_sym,
+)
 
 
 def test_is_printable_ascii_accepts_plain_ascii():
@@ -91,6 +99,49 @@ def test_validate_sym_requires_nonempty_categories():
     assert validate_sym({"sym": {"categories": []}}) != []
 
 
+def test_resolve_paths_uses_explicit_arg_only():
+    root = Path("/repo")
+    assert resolve_paths(["custom.json"], root, local_exists=True) == [Path("custom.json")]
+    assert resolve_paths(["custom.json"], root, local_exists=False) == [Path("custom.json")]
+
+
+def test_resolve_paths_defaults_to_problems_json_only_when_local_absent():
+    root = Path("/repo")
+    assert resolve_paths([], root, local_exists=False) == [root / "problems.json"]
+
+
+def test_resolve_paths_includes_local_when_present():
+    root = Path("/repo")
+    assert resolve_paths([], root, local_exists=True) == [
+        root / "problems.json",
+        root / "problems.local.json",
+    ]
+
+
+def test_validate_file_reports_missing_file():
+    ok, errors = validate_file(Path("/no/such/file.json"))
+    assert not ok
+    assert len(errors) == 1
+
+
+def test_validate_file_reports_broken_json():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "broken.json"
+        path.write_text("{not valid json")
+        ok, errors = validate_file(path)
+        assert not ok
+        assert len(errors) == 1
+
+
+def test_validate_file_passes_clean_data():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "ok.json"
+        path.write_text('{"sym": {"categories": [{"id": "a", "items": ["ok = 1;"]}]}}')
+        ok, errors = validate_file(path)
+        assert ok
+        assert errors == []
+
+
 TESTS = [
     test_is_printable_ascii_accepts_plain_ascii,
     test_is_printable_ascii_rejects_non_ascii,
@@ -104,6 +155,12 @@ TESTS = [
     test_validate_sym_aggregates_all_categories,
     test_validate_sym_requires_sym_key,
     test_validate_sym_requires_nonempty_categories,
+    test_resolve_paths_uses_explicit_arg_only,
+    test_resolve_paths_defaults_to_problems_json_only_when_local_absent,
+    test_resolve_paths_includes_local_when_present,
+    test_validate_file_reports_missing_file,
+    test_validate_file_reports_broken_json,
+    test_validate_file_passes_clean_data,
 ]
 
 
