@@ -274,6 +274,56 @@ function test_resolveMacroHighlight_returns_nulls_when_no_macro_hint() {
   assert.deepEqual(MacroDecoder.resolveMacroHighlight(null, layers, 0), { layerHintPos: null, macroHintPos: null });
 }
 
+// --- pickViewLayer (表示レイヤーの自動追従: マクロ優先) ----------------------
+
+function test_pickViewLayer_prioritizes_macro_layer_over_char_layer() {
+  // "-" が単キーとしてL1にある(charLayer=1)場合でも、マクロ(L2)を優先する
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  const mh = MacroDecoder.resolveMacroHint("-> b", ["->", "=>", "::"], layers);
+  assert.equal(MacroDecoder.pickViewLayer(1, mh), 2);
+}
+
+function test_pickViewLayer_falls_back_to_char_layer_when_no_macro_hint() {
+  assert.equal(MacroDecoder.pickViewLayer(1, null), 1);
+}
+
+function test_pickViewLayer_returns_null_when_neither_available() {
+  assert.equal(MacroDecoder.pickViewLayer(null, null), null);
+}
+
+function test_pickViewLayer_prioritizes_macro_layer_even_when_char_lookup_fails() {
+  // findKeyForChar が見つからない(charLayer=null、「⚠見つかりません」分岐)場合でも
+  // マクロがあればそのレイヤーを優先する
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  const mh = MacroDecoder.resolveMacroHint("-> b", ["->", "=>", "::"], layers);
+  assert.equal(MacroDecoder.pickViewLayer(null, mh), 2);
+}
+
+function test_pickViewLayer_is_symmetric_across_all_three_macros() {
+  // 実機の状況を再現: "-"と":"はL1に単キー住所を持つが、"="はL2にしか無い
+  // (=> だけ偶然ビューが合っていた、という非対称性が再発しないことを保証する)。
+  // 3マクロとも、最終的にmacroHintPosが自身のマクロキー位置になることを確認する。
+  const layers = buildV1KeymapFragmentWithLayerAccess();
+  const macroTexts = ["->", "=>", "::"];
+  const cases = [
+    { text: "->", simulatedCharLayer: 1, index: 0 }, // "-" はL1に単キー住所
+    { text: "=>", simulatedCharLayer: 2, index: 1 }, // "=" はL2にしか無い
+    { text: "::", simulatedCharLayer: 1, index: 2 }, // ":" はL1に単キー住所
+  ];
+  for (const c of cases) {
+    const mh = MacroDecoder.resolveMacroHint(c.text + " x", macroTexts, layers);
+    assert.deepEqual(mh.pos, { layer: 2, r: 0, c: c.index }, c.text);
+    const targetLayer = MacroDecoder.pickViewLayer(c.simulatedCharLayer, mh);
+    assert.equal(targetLayer, 2, c.text + ": ビューはマクロのレイヤーになるべき");
+    const highlight = MacroDecoder.resolveMacroHighlight(mh, layers, targetLayer);
+    assert.deepEqual(
+      highlight.macroHintPos,
+      { r: 0, c: c.index },
+      c.text + ": マクロキー自体がmacro-hint対象になるべき"
+    );
+  }
+}
+
 // --- resolveMacroHint (統合: 前方一致 -> マクロキー位置) --------------------
 
 function test_resolveMacroHint_returns_position_once_prefix_reached() {
@@ -343,6 +393,11 @@ const TESTS = [
   test_resolveMacroHighlight_targets_layer_access_key_when_view_layer_differs,
   test_resolveMacroHighlight_targets_macro_key_when_view_layer_matches,
   test_resolveMacroHighlight_returns_nulls_when_no_macro_hint,
+  test_pickViewLayer_prioritizes_macro_layer_over_char_layer,
+  test_pickViewLayer_falls_back_to_char_layer_when_no_macro_hint,
+  test_pickViewLayer_returns_null_when_neither_available,
+  test_pickViewLayer_prioritizes_macro_layer_even_when_char_lookup_fails,
+  test_pickViewLayer_is_symmetric_across_all_three_macros,
   test_resolveMacroHint_returns_position_once_prefix_reached,
   test_resolveMacroHint_returns_null_before_prefix_reached,
   test_resolveMacroHint_returns_null_when_no_macros_defined,

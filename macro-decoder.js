@@ -315,6 +315,32 @@
   }
 
   /**
+   * 通常の1文字案内とマクロ案内の両方が有効なとき、表示レイヤーの自動追従先
+   * (index.html の setViewLayer に渡すレイヤー番号)を決める。
+   *
+   * マクロの前方一致が有効な間は、文字案内側のレイヤー(charLayer)がどこであっても
+   * マクロのレイヤーを優先する(マクロがこのキーマップの推奨打鍵であるため)。
+   * 例えば "-" が単キーとして L1 にあり、マクロ "->"(M0)が L2 にある場合、
+   * charLayer=1 でも macroHint のレイヤー(2)を返す。これにより M0/M2 のように
+   * 1文字目が別レイヤーの単キーとして存在するマクロでも、表示レイヤーが実際の
+   * マクロキーの位置(L2)に合い、resolveMacroHighlight() の macroHintPos が
+   * 有効になる("=" のように1文字目がマクロと同じレイヤーにしか無い場合だけ
+   * 偶然一致していた、という非対称性を解消する)。
+   *
+   * マクロが無ければ(前方一致していなければ)文字案内のレイヤーにそのまま従う
+   * (従来どおりの挙動)。文字案内・マクロ案内のどちらも無ければ null を返し、
+   * 呼び出し側は表示レイヤーを変更しない。
+   * @param {number|null} charLayer findKeyForChar の結果の layer(該当キーが
+   *   このキーマップに無ければ null)
+   * @param {{index:number, text:string, pos:({layer:number,r:number,c:number}|null)}|null} macroHint resolveMacroHint の戻り値
+   * @returns {number|null}
+   */
+  function pickViewLayer(charLayer, macroHint) {
+    if (macroHint && macroHint.pos) return macroHint.pos.layer;
+    return charLayer == null ? null : charLayer;
+  }
+
+  /**
    * matchMacroPrefix + findMacroKeyPosition をまとめた、案内フック1回分の結果。
    * マクロ出力への前方一致が無ければ null(pos が見つからない場合も、一致自体は
    * 有効なので null にはしない — pos: null のオブジェクトを返す)。
@@ -360,6 +386,7 @@
     findMacroKeyPosition: findMacroKeyPosition,
     findLayerAccessKeyPosition: findLayerAccessKeyPosition,
     resolveMacroHighlight: resolveMacroHighlight,
+    pickViewLayer: pickViewLayer,
     resolveMacroHint: resolveMacroHint,
     formatMacroSummary: formatMacroSummary
   };

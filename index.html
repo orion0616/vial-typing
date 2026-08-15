@@ -1364,45 +1364,16 @@ function setViewLayer(i) {
   document.querySelectorAll("#layertabs button").forEach((b, j) =>
     b.classList.toggle("active", j === i));
   updateLegends();
-  // paintHint() は内部で clearHighlights() してから描くので、hint が無いときも
-  // ここで一度クリアしておかないと前のレイヤーのハイライトが残ったままになる。
-  if (engine && engine.hint) paintHint(engine.hint);
-  else clearHighlights();
-  // マクロ案内も表示レイヤーの切り替えに追従させる(通常の文字案内と同じ「入力時は
-  // 自動切替」の対象にする。手動でレイヤータブを押した場合もここを通る)。
-  if (engine) paintMacroHint(engine.macroHint);
+  // 通常の文字案内・マクロ案内のハイライトを、表示レイヤーの切り替えのたびに
+  // 単一の描画パス(renderHighlights)で描き直す(手動でレイヤータブを押した
+  // 場合もここを通る)。
+  renderHighlights(engine && engine.hint, engine && engine.macroHint);
 }
 
 function clearHighlights() {
   for (const el of keyEls.values()) {
     el.classList.remove("hl-target", "hl-shift", "hl-layer", "hl-alt", "hl-macro");
     delete el.dataset.order;
-  }
-}
-
-function paintHint(hint) {
-  clearHighlights();
-  if (!hint) return;
-  const shiftFirst = hint.shiftKey && hint.shiftKey.fromBase && hint.layerKey;
-  const mark = (pos, cls, order) => {
-    const el = pos && keyEls.get(pos.r + "," + pos.c);
-    if (!el) return;
-    el.classList.add(cls);
-    if (order) el.dataset.order = order;
-  };
-  let n = 1;
-  if (shiftFirst) {                       // Shift only exists before the layer switch
-    mark(hint.shiftKey, "hl-shift", n++); // -> press & hold Shift first,
-    mark(hint.layerKey, "hl-layer", n++); //    then the layer key
-  } else {
-    if (hint.layerKey) mark(hint.layerKey, "hl-layer", n++);
-    if (hint.shiftKey) mark(hint.shiftKey, "hl-shift", n++);
-  }
-  mark(hint.key, "hl-target", n > 1 ? n : 0);
-  // 2nd candidate: faint dashed highlight, only when it lives on the displayed layer
-  if (hint.alt && hint.alt.layer === viewLayer) {
-    const el = keyEls.get(hint.alt.key.r + "," + hint.alt.key.c);
-    if (el && !el.classList.contains("hl-target")) el.classList.add("hl-alt");
   }
 }
 
@@ -1419,30 +1390,55 @@ function findMacroKey(index) {
   return null;
 }
 
-// マクロキーのハイライトを「付け足す」だけの関数（clearHighlights() は呼ばない）。
-// paintHint() / setViewLayer() が通常の文字案内のハイライトを描いた"後"に呼ぶことで、
-// hl-target 等と共存させる。通常の文字案内(findKeyForChar -> paintHint)と同じ
-// hl-layer -> hl-target の2段機構に乗せてある:
-//   - マクロキーがベースレイヤー(0)以外にあるなら、そこへ切り替えるレイヤーアクセス
-//     キー(MO/LT/TT/OSL/LM)を hl-layer で光らせる。表示レイヤーに関わらず常に光らせる
-//     (アクセスキーはベースレイヤー上の物理キーなので、どのレイヤーを見ていても
-//     案内として有効。findKeyForChar の layerKey が表示レイヤーを問わず光るのと同じ)。
-//   - 表示レイヤーがマクロキーのレイヤーと一致するときだけ、マクロキー自身を hl-macro
-//     で光らせる(一致しない間にマクロキーの物理位置を光らせると、そこには別のキーが
-//     乗っていて誤案内になるため)。
-// 判断ロジックは macro-decoder.js の resolveMacroHighlight と同じにしてある(node で
-// ユニットテスト済み)。DOM側は物理キーの存在チェック(physHas)込みの findLayerKey() を
-// 使う点だけ純関数版と異なる(findMacroKeyPosition/findMacroKey の使い分けと同じ理由)。
-function paintMacroHint(mh) {
-  if (!mh || !mh.pos) return;
-  if (mh.pos.layer > 0) {
-    const lk = findLayerKey(mh.pos.layer);
-    const lkEl = lk && keyEls.get(lk.r + "," + lk.c);
-    if (lkEl) lkEl.classList.add("hl-layer");
+// 通常の1文字案内(hint)とマクロ案内(mh)のハイライトを、1回の clearHighlights()
+// にまとめて描く単一の描画パス。以前は paintHint()(内部で clearHighlights) と
+// paintMacroHint()(付け足すだけ)を呼び分けていたが、呼び出し順によっては
+// 片方が描いた直後にもう片方の clearHighlights() で消される余地があった
+// (実機で "->" "::" は光らず "=>" だけ光る、という非対称な不具合として表面化した。
+// 表示レイヤーの自動追従がマクロではなく文字案内側のレイヤーを優先していたことが
+// 主因だが、描画を1パスに統合してこの手の順序依存の消し合いを構造的に無くす)。
+//
+// hint 側は findKeyForChar() -> hl-layer(アクセスキー)/hl-shift/hl-target の
+// 2段機構、mh 側は macro-decoder.js の resolveMacroHighlight と同じ判断基準
+// (アクセスキーは表示レイヤーに関わらず hl-layer、マクロキー自体は表示レイヤーが
+// 一致するときだけ hl-macro)。DOM側は物理キーの存在チェック(physHas)込みの
+// findLayerKey() を使う点だけ純関数版と異なる
+// (findMacroKeyPosition/findMacroKey の使い分けと同じ理由)。
+function renderHighlights(hint, mh) {
+  clearHighlights();
+  if (hint) {
+    const shiftFirst = hint.shiftKey && hint.shiftKey.fromBase && hint.layerKey;
+    const mark = (pos, cls, order) => {
+      const el = pos && keyEls.get(pos.r + "," + pos.c);
+      if (!el) return;
+      el.classList.add(cls);
+      if (order) el.dataset.order = order;
+    };
+    let n = 1;
+    if (shiftFirst) {                       // Shift only exists before the layer switch
+      mark(hint.shiftKey, "hl-shift", n++); // -> press & hold Shift first,
+      mark(hint.layerKey, "hl-layer", n++); //    then the layer key
+    } else {
+      if (hint.layerKey) mark(hint.layerKey, "hl-layer", n++);
+      if (hint.shiftKey) mark(hint.shiftKey, "hl-shift", n++);
+    }
+    mark(hint.key, "hl-target", n > 1 ? n : 0);
+    // 2nd candidate: faint dashed highlight, only when it lives on the displayed layer
+    if (hint.alt && hint.alt.layer === viewLayer) {
+      const el = keyEls.get(hint.alt.key.r + "," + hint.alt.key.c);
+      if (el && !el.classList.contains("hl-target")) el.classList.add("hl-alt");
+    }
   }
-  if (mh.pos.layer === viewLayer) {
-    const el = keyEls.get(mh.pos.r + "," + mh.pos.c);
-    if (el) el.classList.add("hl-macro");
+  if (mh && mh.pos) {
+    if (mh.pos.layer > 0) {
+      const lk = findLayerKey(mh.pos.layer);
+      const lkEl = lk && keyEls.get(lk.r + "," + lk.c);
+      if (lkEl) lkEl.classList.add("hl-layer");
+    }
+    if (mh.pos.layer === viewLayer) {
+      const el = keyEls.get(mh.pos.r + "," + mh.pos.c);
+      if (el) el.classList.add("hl-macro");
+    }
   }
 }
 
@@ -2265,19 +2261,21 @@ const engine = {
     }
     const h = findKeyForChar(ch);
     this.hint = h;
+    // 表示レイヤーの自動追従は、マクロの前方一致が有効な間はマクロのレイヤーを
+    // 優先する(マクロがこのキーマップの推奨打鍵であるため)。通常の1文字案内
+    // (hl-target系)自体は表示レイヤーに関わらずアクセスキーが hl-layer で案内
+    // されるので併存する(macro-decoder.js の pickViewLayer と同じ判断基準。
+    // node でユニットテスト済み)。
+    const targetLayer = MacroDecoder.pickViewLayer(h ? h.layer : null, mh);
+    if (targetLayer != null && targetLayer !== viewLayer) setViewLayer(targetLayer);
+    else renderHighlights(h, mh);
+    logMacroMatch(mh);
     if (!h) {
-      clearHighlights();
       hintEl.innerHTML = '⚠ このキーマップでは「<b>' + escapeHtml(dispChar(ch)) +
         "</b>」が見つかりません（Enterでスキップ）";
-      paintMacroHint(mh);
-      logMacroMatch(mh);
       renderMacroHint(mh);
       return;
     }
-    if (h.layer !== viewLayer) setViewLayer(h.layer);
-    else paintHint(h);
-    paintMacroHint(mh);
-    logMacroMatch(mh);
     let html = "";
     if (h.shiftKey && h.shiftKey.fromBase && h.layerKey) {
       // Shift lives on the pre-switch layer: press order matters
@@ -2432,8 +2430,7 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => {
     if (PHYS_KEYS.length && KB.layerCount) {
       renderKeyboard();
-      if (engine && engine.hint) paintHint(engine.hint);
-      if (engine) paintMacroHint(engine.macroHint);
+      renderHighlights(engine && engine.hint, engine && engine.macroHint);
     }
   }, 120);
 });
