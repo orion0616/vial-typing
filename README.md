@@ -44,3 +44,9 @@ python3 tools/gen_local_corpus.py --src <ディレクトリ> [--src <ディレ�
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](./LICENSE) for details.
+
+## 日課運用(この fork の所有者向け)
+
+- 練習 URL: **http://localhost:8017**(launchd で常時起動: `~/Library/LaunchAgents/com.nobutaka.vial-typing.plist`。停止は `launchctl bootout gui/$UID/com.nobutaka.vial-typing`)
+- 自分の実コードから問題を補充: `python3 tools/gen_local_corpus.py --src ~/dev/rust-study --src ~/dev/keymap-studio -o problems.local.json`(生成物は gitignore 済み・コミット禁止)
+- 同梱コーパスを編集したら `python3 tools/validate_problems.py` で検証
