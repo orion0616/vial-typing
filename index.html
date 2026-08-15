@@ -1556,114 +1556,45 @@ function tokenizeKana(word) {
   return units;
 }
 
-/* ---------- 6b. Practice data ---------- */
+/* ---------- 6b. Practice data ----------
+ * 問題データ本体は problems.json から fetch で読み込む（loadProblems() 参照）。
+ * ここでは出題ロジックが参照する配列の入れ物だけを用意する。
+ */
 
-const EN_WORDS = ("about above across action address advice afraid again against agree almost alone along already always " +
-  "amount animal answer anyone appear apple area argue around arrive attack autumn baby back ball bank base basket beach " +
-  "beautiful because become before begin behind believe below beside better between bird birthday black blood blue board " +
-  "boat body book border both bottle bottom brain branch bread break breakfast bridge bright bring brother brown build " +
-  "burn business busy camera capital card care carry case catch cause center chair chance change cheap check child choose " +
-  "circle city class clean clear climb clock close cloud coffee cold collect college color come common company computer " +
-  "control cook cool copy corner correct cost count country course cover cross crowd culture dance danger dark daughter " +
-  "decide deep design desk develop dictionary different difficult dinner direction dish doctor double dream dress drink " +
-  "drive early earth east easy education effect either electric energy engine enjoy enough enter equal evening event every " +
-  "exact example exercise expect explain face fact fall family famous farm fast father feel festival field fight fill film " +
-  "find fine finger finish fire first fish floor flower follow food forest forget form free fresh friend front fruit full " +
-  "future game garden gate general gift girl glass goal gold grass great green ground group grow guess guide hair half hand " +
-  "happen happy hard head health hear heart heavy help high hill history hold holiday home hope horse hospital hotel hour " +
-  "house human hundred hungry hurry idea image important increase inside interest island join juice jump keep kind king " +
-  "kitchen knife know lake land language large last late laugh lead learn leave lesson letter level library life light " +
-  "like line listen little live local long look lose love lunch machine main make many market marry matter maybe meal " +
-  "mean measure meat meet member memory message middle milk mind minute model moment money month moon more morning mother " +
-  "mountain mouth move movie music name nation nature near neck need never news next nice night noise north nose note " +
-  "nothing notice number nurse ocean offer office often only open orange order other over page paint paper parent park " +
-  "part party pass past peace pencil people perfect person phone photo piano pick picture piece place plan plane plant " +
-  "play please pocket point police poor popular power practice present pretty price print problem produce program project " +
-  "pull push question quick quiet quite race radio rain raise reach read ready real reason receive record remember repeat " +
-  "report rest return rice rich ride right ring rise river road rock roll room round rule safe salt same save school " +
-  "science score season second secret section sell send sense serve service share sharp ship shop short show sick side " +
-  "sign silver simple since sing sister sleep slow small smile snow social soft song soon sound south space speak special " +
-  "speed spend sport spring stage stand star start state station stay step still stone stop store story street strong " +
-  "study subject success sugar summer support sure surprise sweet swim system table take talk teach team tell test thank " +
-  "theater thing think third time today together tomorrow tonight tooth touch town train travel tree trip true turn type " +
-  "uncle under understand university until usual vacation value video view village visit voice wait walk wall want warm " +
-  "wash watch water wave wear weather week welcome west white whole wide window winter wish woman wonder wood word work " +
-  "world write wrong year yellow young").split(/\s+/);
-const EN_SENTS = [
-  "The quick brown fox jumps over the lazy dog.",
-  "Pack my box with five dozen liquor jugs.",
-  "How vexingly quick daft zebras jump!",
-  "Sphinx of black quartz, judge my vow.",
-  "Typing on a split keyboard feels great.",
-  "Practice makes perfect, so keep going.",
-  "The five boxing wizards jump quickly.",
-  "Bright vixens jump; dozy fowl quack."
-];
-const JP_WORDS = [
-  ["こんにちは","こんにちは"],["ありがとう","ありがとう"],["きょう","今日"],["がっこう","学校"],
-  ["しゅくだい","宿題"],["でんしゃ","電車"],["きっぷ","切符"],["ざっし","雑誌"],
-  ["にっぽん","日本"],["べんきょう","勉強"],["りょこう","旅行"],["しんかんせん","新幹線"],
-  ["おんがく","音楽"],["はんぶん","半分"],["ぶんぼうぐ","文房具"],["きょねん","去年"],
-  ["ちゃわん","茶碗"],["じゅんび","準備"],["けっこん","結婚"],["せんぱい","先輩"],
-  ["こんばんは","こんばんは"],["おはよう","おはよう"],["さようなら","さようなら"],["すみません","すみません"],
-  ["かいしゃ","会社"],["しごと","仕事"],["やすみ","休み"],["てんき","天気"],
-  ["みず","水"],["たべもの","食べ物"],["のみもの","飲み物"],["ぎゅうにゅう","牛乳"],
-  ["やきゅう","野球"],["さっかー","サッカー"],["きっさてん","喫茶店"],["びょういん","病院"],
-  ["ぎんこう","銀行"],["ゆうびんきょく","郵便局"],["としょかん","図書館"],["えいがかん","映画館"],
-  ["しゃしん","写真"],["じてんしゃ","自転車"],["ひこうき","飛行機"],["ちかてつ","地下鉄"],
-  ["きょうと","京都"],["とうきょう","東京"],["ほっかいどう","北海道"],["おきなわ","沖縄"],
-  ["せんしゅう","先週"],["らいねん","来年"],["まいにち","毎日"],["いっしょ","一緒"],
-  ["ぜんぶ","全部"],["とつぜん","突然"],["しょっぱい","しょっぱい"],["あたらしい","新しい"],
-  ["むずかしい","難しい"],["たのしい","楽しい"],["うれしい","嬉しい"],["きれい","綺麗"],
-  ["かんたん","簡単"],["じょうず","上手"],["へた","下手"],["げんき","元気"],
-  ["きーぼーど","キーボード"],["ぶんかつ","分割"],["れんしゅう","練習"],["にゅうりょく","入力"],
-  ["おちゃ","お茶"],["さかな","魚"],["やさい","野菜"],["くだもの","果物"],
-  ["でんわ","電話"],["てがみ","手紙"],["かばん","鞄"],["めがね","眼鏡"],
-  ["とけい","時計"],["くつした","靴下"],["せんせい","先生"],["いしゃ","医者"],
-  ["こうえん","公園"],["くうこう","空港"],["みなと","港"],["はし","橋"],
-  ["やま","山"],["うみ","海"],["かわ","川"],["もり","森"],
-  ["はる","春"],["なつ","夏"],["あき","秋"],["ふゆ","冬"],
-  ["ゆき","雪"],["かみなり","雷"],["にじ","虹"],["ほし","星"],
-  ["つき","月"],["たいよう","太陽"],["じしん","地震"],["たいふう","台風"],
-  ["おんせん","温泉"],["まつり","祭り"],["はなび","花火"],["りょうり","料理"],
-  ["ぎょうざ","餃子"],["おにぎり","おにぎり"],["みそしる","味噌汁"],["しょうゆ","醤油"],
-  ["ぼうし","帽子"],["かぎ","鍵"],["さいふ","財布"],["かさ","傘"],
-  ["はさみ","鋏"],["えんぴつ","鉛筆"],["けしごむ","消しゴム"],["じしょ","辞書"]
-];
-const JP_SENTS = [
-  ["きょうはいいてんきですね","今日はいい天気ですね"],
-  ["にほんごのべんきょうをします","日本語の勉強をします"],
-  ["あしたはあめがふるでしょう","明日は雨が降るでしょう"],
-  ["ぶんかつきーぼーどでにゅうりょくする","分割キーボードで入力する"],
-  ["まいにちれんしゅうすればじょうたつする","毎日練習すれば上達する"]
-];
-const SYM_ITEMS = [
-  "const x = (a + b) * 2;",
-  "if (x !== y) { return; }",
-  "arr[i] = { key: \"value\" };",
-  "a && b || !c",
-  "x => x * 2",
-  "#include <stdio.h>",
-  "echo $HOME | grep -v tmp",
-  "list[1:-1]",
-  "obj?.prop ?? 'default'",
-  "/^[a-z0-9_]+$/",
-  "name@example.com",
-  "(2000 + 30) / 4 = 507.5",
-  "print(f\"{x:.2f}%\")",
-  "SELECT * FROM users;",
-  "git commit -m \"fix #42\"",
-  "<div class=\"main\">",
-  "a ^= b & c | d",
-  "~/.config/nvim/init.lua",
-  "x += y; y -= z;",
-  "100% * $5 = #1!",
-  "foo_bar-baz.qux",
-  "while (i--) sum += a[i];",
-  "key: `${value}`",
-  "let [a, b] = [1, 2];",
-  "p = &arr[0];"
-];
+let EN_WORDS = [];
+let EN_SENTS = [];
+let JP_WORDS = [];
+let JP_SENTS = [];
+let SYM_ITEMS = [];
+let problemsReady = false;
+
+// sym カテゴリ（言語ごと）を weight 回だけ繰り返して 1 本のプールに平坦化する。
+// weight はカテゴリの出題比率を上げたいときに JSON 側だけで調整できるようにするためのもの。
+function flattenSymCategories(categories) {
+  const out = [];
+  for (const cat of categories || []) {
+    const weight = Math.max(1, Number(cat.weight) || 1);
+    for (let i = 0; i < weight; i++) out.push(...cat.items);
+  }
+  return out;
+}
+
+async function loadProblems() {
+  try {
+    const res = await fetch("problems.json");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    EN_WORDS = data.en.words;
+    EN_SENTS = data.en.sentences;
+    JP_WORDS = data.jp.words;
+    JP_SENTS = data.jp.sentences;
+    SYM_ITEMS = flattenSymCategories(data.sym.categories);
+    problemsReady = true;
+  } catch (e) {
+    problemsReady = false;
+    console.error("[vial-typing] problems.json の読み込みに失敗しました:", e);
+  }
+}
 
 /* ---------- 6c. Engine ---------- */
 
@@ -1761,6 +1692,11 @@ const engine = {
   // 3-2-1 カウントダウンを表示してから本番開始
   start() {
     if (this.counting) return;
+    if (!problemsReady) {
+      $("typeline").innerHTML =
+        '<span class="rest" style="font-size:18px">⚠️ 問題データ（problems.json）を読み込めませんでした。ローカルサーバー経由で開いてください（例: python3 -m http.server）</span>';
+      return;
+    }
     if (!KB.layerCount) {
       $("typeline").innerHTML =
         '<span class="rest" style="font-size:20px">⌨️ 先にキーボードを読み込んでください（「キーボードから読み取る」または vial.json / .vil をドロップ）</span>';
@@ -2134,9 +2070,17 @@ $("btnSound").addEventListener("click", () => {
 });
 
 /* ---------- startup ---------- */
-if (!restoreSavedKeymap()) showKbPlaceholder();   // 前回のレイアウト+キーマップがあれば自動復元
-updateSoundBtn();
-engine.idle();
+(async () => {
+  await loadProblems();
+  if (!restoreSavedKeymap()) showKbPlaceholder();   // 前回のレイアウト+キーマップがあれば自動復元
+  updateSoundBtn();
+  engine.idle();
+  if (!problemsReady) {
+    $("typeline").classList.add("idle");
+    $("typeline").innerHTML =
+      '<span class="rest" style="font-size:16px">⚠️ 問題データ（problems.json）を読み込めませんでした。ローカルサーバー経由で開いてください（例: python3 -m http.server）</span>';
+  }
+})();
 
 // ウィンドウ幅に合わせてキーボードを再フィット（キーマップ読込時のみ）
 let resizeTimer = null;

@@ -4,6 +4,8 @@ Vial対応キーボード全般で使えるタイピング練習サイト。
 
 接続したキーボードから**レイアウト定義とキーマップを直接読み取り**、次に押すべきキー（レイヤーキー・Shiftの押し順を含む）をキーボード図上にインジケータ表示します。[Cornix](https://en.zfrontier.com/products/in-stock-cornix-tented-low-profile-split-ergo-keyboard-by-jezail-funder)（Jezail Funder）向けに開発し、汎用化したものです。
 
+このリポジトリは [shakushakupanda/vial-typing](https://github.com/shakushakupanda/vial-typing) の fork です。原作者に感謝します。fork 版では記号・レイヤー練習モードの問題データを Rust / Java / Markdown 向けに差し替え、問題データを `problems.json` として外部化しています。
+
 ## 特徴
 
 - **レイアウト自動認識**: WebHID（Vialプロトコル）で接続キーボードからレイアウト定義（xz圧縮vial.json）とキーマップを読み取り。QMK(Vial)/RMKどちらのファームウェアにも対応
@@ -15,7 +17,13 @@ Vial対応キーボード全般で使えるタイピング練習サイト。
 
 ## 使い方
 
-ブラウザ（Chrome / Edge 推奨。WebHIDが必要）で開き、「キーボードから読み取る」を押すだけ。ビルド不要の単一HTMLファイルです。
+ブラウザ（Chrome / Edge 推奨。WebHIDが必要）で開き、「キーボードから読み取る」を押すだけ。ビルド不要ですが、問題データ（`problems.json`）を `fetch` で読み込むため、`index.html` をローカルサーバー経由で配信して開く必要があります（`file://` で直接開くと問題データを読み込めません）。
+
+```bash
+python3 -m http.server
+```
+
+を実行し、`http://localhost:8000/` にアクセスしてください。
 
 ## License
 
