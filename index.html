@@ -218,7 +218,10 @@
   .chip.t { background: #e3f9ed; color: var(--good); border: 2px solid var(--good); }
   .chip.s { background: #e7f0ff; color: #2f7de1; border: 2px solid #2f7de1; }
   .chip.l { background: #fff3e0; color: #e8890c; border: 2px solid var(--warn); }
+  .chip.m { background: #e1fbfb; color: #0e9b9b; border: 2px solid #17c9c9; }
   #hint .alt { display: inline-block; margin-left: 12px; font-size: 12px; color: var(--dim); opacity: .8; }
+  /* マクロキーで一括入力できるときの補助案内。通常の#hintとは別枠で、両方同時に出る */
+  #macroHint { text-align: center; min-height: 20px; margin-top: 4px; font-size: 13px; color: var(--dim); }
   #queue { text-align: center; color: var(--dim); font-size: 14px; margin-top: 10px; min-height: 20px; }
 
   /* ---- keyboard ---- */
@@ -279,6 +282,13 @@
     background: #f4f1ff;
     color: var(--accent2);
   }
+  /* マクロで一括入力できるキー。hl-target(緑塗り)等とは重ならない別の見た目にするため、
+     背景は変えずリング状のoutlineだけ足す(通常の文字案内と並行して出るので区別が要る) */
+  .key.hl-macro {
+    outline: 3px solid #17c9c9;
+    outline-offset: 2px;
+    box-shadow: 0 0 10px rgba(23,201,201,.55);
+  }
   @keyframes pulse { 50% { filter: brightness(1.12); transform: scale(1.06); } }
   .key[data-order]::after {
     content: attr(data-order);
@@ -305,6 +315,7 @@
   .legend .lt { background: #2bd97e; border: 2px solid #109d57; }
   .legend .ls { background: #54a0ff; border: 2px solid #2f7de1; }
   .legend .ll { background: #ffb340; border: 2px solid #e8890c; }
+  .legend .lm { background: #fff; border: 3px solid #17c9c9; }
 
   /* ---- drop overlay & misc ---- */
   #drop {
@@ -470,6 +481,7 @@
   <div id="wordMeta"></div>
   <div id="typeline" class="mono"></div>
   <div id="hint"></div>
+  <div id="macroHint"></div>
   <div id="queue" class="mono"></div>
 </section>
 
@@ -483,6 +495,7 @@
     <span><i class="lt"></i>押すキー</span>
     <span><i class="ls"></i>Shiftを押しながら</span>
     <span><i class="ll"></i>レイヤーキーを押しながら</span>
+    <span><i class="lm"></i>マクロキーで一括入力可</span>
   </div>
   <details class="note" id="dbgwrap" style="margin-top:12px;">
     <summary style="cursor:pointer;">🔍 読み取りログ（うまく動かないときはここを確認）</summary>
@@ -518,6 +531,7 @@
   <div style="text-align:center; font-size:12px; color:var(--dim); margin-top:12px;">ESCキーでメニューに戻る</div>
 </dialog>
 
+<script src="macro-decoder.js"></script>
 <script>
 "use strict";
 /* ================================================================
@@ -794,6 +808,9 @@ function decodeNum(n) {
   if (n >= 0x5700 && n <= 0x57FF) return { t: "custom", label: "TD" + (n & 0xFF) };
   if (n >= 0x5800 && n <= 0x58FF) return { t: "tt", layer: n & 0xFF };                        // old TT
   if (n >= 0x5900 && n <= 0x59FF) return { t: "lm", layer: (n >> 4) & 0xF, mods: n & 0xF };   // old LM(layer, mod)
+  // QK_MACRO0-31 (0x7700-0x771F, QK_MACRO_MAX=0x777F)。"old MT" の範囲
+  // (0x6000-0x7FFF)に完全に包含されるため、そちらより先に判定する必要がある。
+  if (n >= 0x7700 && n <= 0x777F) return { t: "macro", index: n - 0x7700 };
   if (n >= 0x6000 && n <= 0x7FFF) return { t: "mt", mods: (n >> 8) & 0x1F, tap: n & 0xFF };   // old MT
   return { t: "unknown", code: n };
 }
@@ -815,6 +832,7 @@ function parseVil(s) {
   if (s === "KC_TRNS" || s === "KC_TRANSPARENT") return K_TRANS;
   if (s in KC_NAMES) return { t: "kc", code: KC_NAMES[s], mods: 0 };
   let m;
+  if ((m = s.match(/^M(\d+)$/))) return { t: "macro", index: +m[1] };  // Vialのマクロキー(qmk_id="M0"等)
   if ((m = s.match(/^MO\((\d+)\)$/))) return { t: "mo", layer: +m[1] };
   if ((m = s.match(/^TG\((\d+)\)$/))) return { t: "tg", layer: +m[1] };
   if ((m = s.match(/^TO\((\d+)\)$/))) return { t: "to", layer: +m[1] };
@@ -840,9 +858,53 @@ function parseVil(s) {
   return { t: "custom", label: s.replace(/^KC_/, "") };
 }
 
+// .vil の "macro" フィールド(1マクロ分)は [[tag, ...args], ...] という、vial-gui の
+// save_macro() が書き出す形式(タグは "tap"/"down"/"up"/"text"/"delay")。tap/down/up の
+// 引数はキーコード名(KC_MINS等、KC_NAMES で解決できる文字列)なので、それを
+// MacroDecoder.decodeActionsToText が読める {op, code}/{op:"text", text} 形式に変換する。
+// 未知の tag・存在しないキーコード名は読み飛ばす(壊れた/一部非対応の .vil でもエラーにしない)。
+function vilMacroActionsToDecoderActions(vilActions) {
+  if (!Array.isArray(vilActions)) return [];
+  const out = [];
+  for (const act of vilActions) {
+    if (!Array.isArray(act) || !act.length) continue;
+    const [tag, ...args] = act;
+    if (tag === "text" && typeof args[0] === "string") {
+      out.push({ op: "text", text: args[0] });
+    } else if (tag === "tap" || tag === "down" || tag === "up") {
+      for (const kcName of args) {
+        const code = KC_NAMES[kcName];
+        if (code != null) out.push({ op: tag, code });
+      }
+    }
+    // "delay" 等、文字出力に関係しないタグは無視する
+  }
+  return out;
+}
+
+// .vil の "macro" フィールド全体(マクロごとの配列)を、connectHID() の生バイト読み取り
+// と同じ「マクロインデックス毎の実効出力文字列」配列に変換する。
+function decodeVilMacros(vilMacroList) {
+  if (!Array.isArray(vilMacroList)) return [];
+  return vilMacroList.map(vilActions => {
+    const actions = vilMacroActionsToDecoderActions(vilActions);
+    if (!actions.length) return null;
+    return MacroDecoder.decodeActionsToText(actions) || null;
+  });
+}
+
 /* ---------- 3. Keymap state & reverse lookup ---------- */
 
 const KB = { layers: [], layerCount: 0, source: "sample" };
+
+// マクロインデックス -> 実効出力文字列(MacroDecoder で JIS 実効出力にデコード済み)。
+// デコードできなかった/空のマクロは null。デバイスにマクロが無い・読めない場合は
+// 空配列のままになり、マクロ案内はサイレントに無効化される。
+let MACRO_TEXTS = [];
+function setMacros(texts) {
+  MACRO_TEXTS = texts || [];
+  engine && engine.refreshHint();
+}
 
 // visual definition helper: rows are written left-to-right as seen on the keyboard
 // left half rows -> matrix rows 0-2 (col = idx), right half -> rows 4-6 (col = 5-idx)
@@ -967,6 +1029,7 @@ function forgetSavedKeymap() {
   try { localStorage.removeItem(KEYMAP_STORE_KEY); } catch (e) {}
   KB.layers = []; KB.layerCount = 0; KB.source = "sample"; KB.label = "";
   charCache.clear();
+  MACRO_TEXTS = [];  // 前のキーボードのマクロ案内を引き継がない
   showKbPlaceholder();
   buildLayerTabs(); rebuildLayerSelects();
   const st = document.getElementById("status");
@@ -1180,6 +1243,7 @@ function legendFor(k) {
     case "df": return "DF(" + k.layer + ")";
     case "osl": return "OSL(" + k.layer + ")";
     case "osm": return "OSM";
+    case "macro": return "M" + k.index;
     case "custom": return k.label.length > 7 ? k.label.slice(0, 7) : k.label;
     default: return "?";
   }
@@ -1272,7 +1336,7 @@ function setViewLayer(i) {
 
 function clearHighlights() {
   for (const el of keyEls.values()) {
-    el.classList.remove("hl-target", "hl-shift", "hl-layer", "hl-alt");
+    el.classList.remove("hl-target", "hl-shift", "hl-layer", "hl-alt", "hl-macro");
     delete el.dataset.order;
   }
 }
@@ -1303,9 +1367,45 @@ function paintHint(hint) {
   }
 }
 
+// index の macro キー(0x7700+index)がどのレイヤー/物理キーにあるかを探す。
+// 同じマクロが複数レイヤーに置かれている場合は最も低いレイヤーを優先する。
+function findMacroKey(index) {
+  for (let L = 0; L < KB.layerCount; L++) {
+    for (let r = 0; r < MATRIX_ROWS; r++) for (let c = 0; c < MATRIX_COLS; c++) {
+      if (!physHas(r, c)) continue;
+      const k = effKey(L, r, c);
+      if (k.t === "macro" && k.index === index) return { layer: L, r, c };
+    }
+  }
+  return null;
+}
+
+// マクロキーのハイライトを「付け足す」だけの関数（clearHighlights() は呼ばない）。
+// paintHint() / setViewLayer() が通常の文字案内のハイライトを描いた"後"に呼ぶことで、
+// hl-target 等と共存させる。マクロキーが今表示中のレイヤーに無ければ何もしない
+// (別レイヤーにある場合はハイライトできないので、テキスト案内だけで伝える)。
+function paintMacroHint(mh) {
+  if (!mh || !mh.pos || mh.pos.layer !== viewLayer) return;
+  const el = keyEls.get(mh.pos.r + "," + mh.pos.c);
+  if (el) el.classList.add("hl-macro");
+}
+
+// #macroHint の文言を描画する。
+function renderMacroHint(mh) {
+  const el = $("macroHint");
+  if (!mh) { el.innerHTML = ""; return; }
+  const where = mh.pos
+    ? (mh.pos.layer !== viewLayer ? "（L" + mh.pos.layer + "）" : "")
+    : "（キーマップ未検出）";
+  el.innerHTML = '<span class="chip m">M' + mh.index + where + "</span> で「" +
+    escapeHtml(mh.text) + "」をまとめて入力できます";
+}
+
 /* ---------- 5. WebHID (Vial/VIA protocol) + .vil import ---------- */
 
 const CMD_GET_LAYER_COUNT = 0x11, CMD_GET_BUFFER = 0x12;
+// dynamic_keymap マクロ系コマンド(keymap-studio/tools/apply_keymap.py で実機確認済み)
+const CMD_MACRO_GET_COUNT = 0x0C, CMD_MACRO_GET_BUFFER_SIZE = 0x0D, CMD_MACRO_GET_BUFFER = 0x0E;
 
 const KBLOG = [];
 function dlog(msg) {
@@ -1437,6 +1537,36 @@ async function connectHID() {
       layers.push(g);
     }
     dlog("キーマップ読み取りOK: " + layerCount + "レイヤー (" + MATRIX_ROWS + "x" + MATRIX_COLS + ")");
+
+    // マクロバッファの読み取り。デバイスが未対応/マクロ0件/読み取り失敗のいずれでも
+    // 従来動作（マクロ案内なし）に静かにフォールバックする（キーマップ本体の読み取りは
+    // ここまでで完了しているので、ここで例外を投げて上の catch に落とさない）。
+    try {
+      const countR = await hidCmdRetry(dev, [CMD_MACRO_GET_COUNT]);
+      const macroCount = countR[1] || 0;
+      if (macroCount > 0) {
+        const sizeR = await hidCmdRetry(dev, [CMD_MACRO_GET_BUFFER_SIZE]);
+        const macroSize = (sizeR[1] << 8) | sizeR[2];
+        if (macroSize > 0 && macroSize < 0x10000) {
+          const mbuf = new Uint8Array(macroSize);
+          for (let off = 0; off < macroSize; off += 28) {
+            const size = Math.min(28, macroSize - off);
+            const r = await hidCmdRetry(dev, [CMD_MACRO_GET_BUFFER, (off >> 8) & 0xFF, off & 0xFF, size]);
+            mbuf.set(r.subarray(4, 4 + size), off);
+          }
+          setMacros(MacroDecoder.decodeMacroBuffer(mbuf));
+          dlog("マクロ読み取りOK: " + macroCount + "個（バッファ " + macroSize + "バイト）");
+        } else {
+          setMacros([]);
+        }
+      } else {
+        setMacros([]);
+      }
+    } catch (e) {
+      dlog("マクロ読み取りをスキップ（非対応 or 失敗）: " + e.message);
+      setMacros([]);
+    }
+
     setKeymap(layers, "hid", (KBDEF.name || dev.productName || "Keyboard"));
   } catch (err) {
     st.className = "err";
@@ -1471,6 +1601,10 @@ function loadVilText(text, name) {
     // drop trailing layers that are entirely empty/none
     while (layers.length > 1 && layers[layers.length - 1].every(
       row => row.every(k => k.t === "none" || k.t === "trans"))) layers.pop();
+    // マクロが含まれていれば案内に使う。含まれない/パース不能なら静かに無効化する
+    // (このファイルにマクロが無いこと自体はエラーではない)。
+    try { setMacros(decodeVilMacros(data.macro)); }
+    catch (e) { setMacros([]); }
     setKeymap(layers, "vil", name);
   } catch (err) {
     st.className = "err";
@@ -1722,7 +1856,7 @@ const engine = {
   // stats
   correct: 0, miss: 0, startTime: 0, endTime: 0, missFlash: false,
   combo: 0, maxCombo: 0, words: 0, bonusTotal: 0, timerId: null,
-  hint: null, warn: "", counting: false, countId: null,
+  hint: null, macroHint: null, warn: "", counting: false, countId: null,
 
   makeItem(mode) {
     mode = mode || this.mode;
@@ -1771,9 +1905,10 @@ const engine = {
     }
     if ($("resultDlg").open) $("resultDlg").close();
     clearInterval(this.timerId);
-    this.running = false; this.hint = null; this.items = [];
+    this.running = false; this.hint = null; this.macroHint = null; this.items = [];
     clearHighlights();
     $("wordMeta").textContent = ""; $("queue").textContent = ""; $("hint").innerHTML = "";
+    $("macroHint").innerHTML = "";
     $("stTime").textContent = runSeconds.toFixed(1); $("stTime").classList.remove("low");
     $("stWpm").textContent = 0; $("stAcc").textContent = "100%";
     $("stCombo").textContent = 0; $("stMiss").textContent = 0;
@@ -1810,13 +1945,14 @@ const engine = {
     clearInterval(this.countId);
     this.counting = false;
     this.running = false;
-    this.items = []; this.hint = null;
+    this.items = []; this.hint = null; this.macroHint = null;
     clearHighlights();
     $("typeline").classList.add("idle");
     $("typeline").innerHTML =
       '<span class="start-prompt">▶ スタート</span>' +
       '<span class="start-sub">クリック / Space / Enter で開始　・　プレイ中は ESC で戻る</span>';
     $("wordMeta").textContent = ""; $("queue").textContent = ""; $("hint").innerHTML = "";
+    $("macroHint").innerHTML = "";
     $("stTime").textContent = runSeconds.toFixed(1); $("stTime").classList.remove("low");
     $("stWpm").textContent = 0; $("stAcc").textContent = "100%";
     $("stCombo").textContent = 0; $("stMiss").textContent = 0;
@@ -1990,20 +2126,48 @@ const engine = {
     q.textContent = nxt ? "次: " + nxt : "";
   },
 
+  // 残り文字列(まだ打っていない部分)の先頭がいずれかのマクロの出力と前方一致するか
+  // 調べる。一致するものが複数あれば最長一致を採用する(短いマクロが長いマクロの
+  // 接頭辞になるケースの曖昧さ回避)。日本語(ローマ字)アイテムは対象外
+  // (マクロの出力は記号列前提で、かな入力とは噛み合わないため)。
+  findMacroGuidance() {
+    if (!MACRO_TEXTS.length || this.isJP()) return null;
+    const rest = this.text.slice(this.pos);
+    if (!rest) return null;
+    let best = null;
+    for (let i = 0; i < MACRO_TEXTS.length; i++) {
+      const t = MACRO_TEXTS[i];
+      if (!t || !rest.startsWith(t)) continue;
+      if (!best || t.length > best.text.length) best = { index: i, text: t };
+    }
+    if (!best) return null;
+    best.pos = findMacroKey(best.index);
+    return best;
+  },
+
   refreshHint() {
     const hintEl = $("hint");
     const ch = this.items.length ? this.expect() : null;
-    if (ch == null) { this.hint = null; clearHighlights(); hintEl.innerHTML = ""; return; }
+    const mh = ch == null ? null : this.findMacroGuidance();
+    this.macroHint = mh;
+    if (ch == null) {
+      this.hint = null; clearHighlights(); hintEl.innerHTML = "";
+      renderMacroHint(null);
+      return;
+    }
     const h = findKeyForChar(ch);
     this.hint = h;
     if (!h) {
       clearHighlights();
       hintEl.innerHTML = '⚠ このキーマップでは「<b>' + escapeHtml(dispChar(ch)) +
         "</b>」が見つかりません（Enterでスキップ）";
+      paintMacroHint(mh);
+      renderMacroHint(mh);
       return;
     }
     if (h.layer !== viewLayer) setViewLayer(h.layer);
     else paintHint(h);
+    paintMacroHint(mh);
     let html = "";
     if (h.shiftKey && h.shiftKey.fromBase && h.layerKey) {
       // Shift lives on the pre-switch layer: press order matters
@@ -2027,6 +2191,7 @@ const engine = {
       html += '<span class="alt">別案: ' + escapeHtml(alt) + "</span>";
     }
     hintEl.innerHTML = html;
+    renderMacroHint(mh);
   },
 
   skipChar() {  // Enter skips characters that don't exist in the keymap
